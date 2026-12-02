@@ -1,20 +1,25 @@
-// Paper Starfall entry program (Node 22, standard library only).
-// The playable game is the static site in game/ beside this file. This program
-// copies game/ and screenshots/ into the output directory and writes
-// dossier.json there with the vendored make.fun library, so the judge receives
-// the game, its screenshots, and the source summary in one deterministic bundle.
+// Paper Starfall hand-in program.
+//
+// The repository carries the playable static game under game/ and its browser
+// screenshots under screenshots/. This program copies those two trees into the
+// grader output directory and writes dossier.json with the vendored make.fun
+// dossier builder. It resolves every source path from this file's own URL, so
+// the caller's working directory does not matter, and it writes only under the
+// output directory.
 
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildDossier, DossierError } from './vendor/makefun-game.ts';
-import type { DossierCaps } from './vendor/makefun-game.ts';
+import { buildDossier, DossierError, type DossierCaps } from './vendor/makefun-game.ts';
 
-const entryDir = fileURLToPath(new URL('.', import.meta.url));
-const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const repoRoot = fileURLToPath(new URL('.', import.meta.url));
+const outputRoot = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const gameSource = join(repoRoot, 'game');
+const screenshotSource = join(repoRoot, 'screenshots');
+const gameOutput = join(outputRoot, 'game');
+const screenshotOutput = join(outputRoot, 'screenshots');
+const dossierOutput = join(outputRoot, 'dossier.json');
 
-// The scorer's caps: dossier text budget, at most four screenshots of at most
-// 256 KiB each, and the game tree limits that keep /output inside its own cap.
 const dossierCaps: DossierCaps = {
   text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: 262144 },
@@ -23,29 +28,32 @@ const dossierCaps: DossierCaps = {
   game_path_max_bytes: 1000,
 };
 
-function copyEntryTree(): void {
-  mkdirSync(outputDir, { recursive: true });
-  // Clear any stale bundle first so a rerun into the same directory can never
-  // leave behind files the current entry no longer ships.
-  rmSync(join(outputDir, 'game'), { recursive: true, force: true });
-  rmSync(join(outputDir, 'screenshots'), { recursive: true, force: true });
-  rmSync(join(outputDir, 'dossier.json'), { force: true });
-  cpSync(join(entryDir, 'game'), join(outputDir, 'game'), { recursive: true });
-  mkdirSync(join(outputDir, 'screenshots'), { recursive: true });
-  if (existsSync(join(entryDir, 'screenshots'))) {
-    cpSync(join(entryDir, 'screenshots'), join(outputDir, 'screenshots'), { recursive: true });
-  }
-}
-
-function writeDossier(): void {
+function requireDirectory(path: string, label: string): void {
+  let stats;
   try {
-    writeFileSync(join(outputDir, 'dossier.json'), buildDossier(outputDir, dossierCaps));
-  } catch (error) {
-    if (!(error instanceof DossierError)) throw error;
-    console.error(`main.ts: no dossier.json written: ${error.message}`);
-    process.exitCode = 1;
+    stats = statSync(path);
+  } catch {
+    throw new Error(`main.ts: missing ${label} at ${path}`);
   }
+  if (!stats.isDirectory()) throw new Error(`main.ts: ${label} is not a directory: ${path}`);
 }
 
-copyEntryTree();
-writeDossier();
+requireDirectory(gameSource, 'game/');
+requireDirectory(screenshotSource, 'screenshots/');
+requireDirectory(join(gameSource, 'src'), 'game/src/');
+
+mkdirSync(outputRoot, { recursive: true });
+rmSync(gameOutput, { recursive: true, force: true });
+rmSync(screenshotOutput, { recursive: true, force: true });
+rmSync(dossierOutput, { force: true });
+
+cpSync(gameSource, gameOutput, { recursive: true });
+cpSync(screenshotSource, screenshotOutput, { recursive: true });
+
+try {
+  writeFileSync(dossierOutput, buildDossier(outputRoot, dossierCaps));
+} catch (error) {
+  if (!(error instanceof DossierError)) throw error;
+  console.error(`main.ts: dossier refused: ${error.message}`);
+  process.exitCode = 1;
+}
